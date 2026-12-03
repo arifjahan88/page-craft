@@ -236,13 +236,13 @@
   flex: 1;
   min-height: 0;
   display: flex;
-  align-items: center;
-  justify-content: center;
   padding: 12px 76px;
   overflow: auto;
 }
 
 .imageFrame {
+  margin: auto;
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: center;

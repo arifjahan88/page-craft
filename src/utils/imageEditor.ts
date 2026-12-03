@@ -212,7 +212,7 @@ export async function renderOrientedPreviewUrl(
       flipH,
       flipV,
       "none",
-      1400
+      2400
     );
 
     const previewBlob = await new Promise<Blob | null>((resolve) => {

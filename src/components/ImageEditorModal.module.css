@@ -139,13 +139,12 @@
 .stage {
   flex: 1;
   min-width: 0;
+  min-height: 0;
   background: var(--bg-canvas);
   display: flex;
   flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 20px;
-  gap: 12px;
+  padding: 16px 16px 12px;
+  gap: 10px;
   position: relative;
   overflow: hidden;
 }
@@ -155,33 +154,94 @@
   min-height: 0;
   width: 100%;
   display: flex;
-  align-items: center;
-  justify-content: center;
-  overflow: hidden;
+  overflow: auto;
+  padding: 14px;
+}
+
+.cropCenterWrap {
+  margin: auto;
+  flex-shrink: 0;
+  line-height: 0;
+}
+
+.reactCrop {
+  display: inline-block;
+  overflow: visible;
 }
 
 .stageImg {
-  max-width: 100%;
-  max-height: calc(min(88vh, 740px) - 190px);
-  object-fit: contain;
   display: block;
   border-radius: 4px;
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
+  user-select: none;
 }
 
 .stageLoading {
-  flex: 1;
+  margin: auto;
   display: flex;
   align-items: center;
   justify-content: center;
   color: var(--accent);
 }
 
+.stageFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
 .stageHint {
   font-size: 11px;
   color: var(--text-muted);
-  text-align: center;
+  min-width: 0;
+}
+
+.stageZoomBar {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 5px;
+  border-radius: 8px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
   flex-shrink: 0;
+}
+
+.stageZoomBtn {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition:
+    background 120ms ease,
+    color 120ms ease;
+}
+
+.stageZoomBtn:hover:not(:disabled) {
+  background: var(--bg-button-hover);
+  color: var(--text-primary);
+}
+
+.stageZoomBtn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.stageZoomLabel {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-primary);
+  min-width: 36px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 
 /* ── Controls Sidebar (Right) ── */

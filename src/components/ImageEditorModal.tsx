@@ -18,6 +18,9 @@ import {
   RefreshCw,
   Check,
   Loader2,
+  ZoomIn,
+  ZoomOut,
+  Maximize2,
 } from "lucide-react";
 import {
   DEFAULT_IMAGE_EDIT_STATE,
@@ -100,8 +103,50 @@ export function ImageEditorModal({
 
   const [previewUrl, setPreviewUrl] = useState<string>("");
   const [isApplying, setIsApplying] = useState(false);
+  const [stageBounds, setStageBounds] = useState<{ width: number; height: number }>({
+    width: 640,
+    height: 460,
+  });
+  const [imgNaturalSize, setImgNaturalSize] = useState<{ width: number; height: number } | null>(
+    null
+  );
+  const [stageZoom, setStageZoom] = useState(1);
+
   const imgRef = useRef<HTMLImageElement | null>(null);
+  const cropContainerRef = useRef<HTMLDivElement | null>(null);
   const overlayPointerDownRef = useRef(false);
+
+  // Measure available crop stage viewport so tall/wide images always fit cleanly
+  useEffect(() => {
+    const el = cropContainerRef.current;
+    if (!el) return;
+
+    const updateBounds = () => {
+      const w = el.clientWidth;
+      const h = el.clientHeight;
+      if (w > 0 && h > 0) {
+        setStageBounds((prev) =>
+          prev.width === w && prev.height === h ? prev : { width: w, height: h }
+        );
+      }
+    };
+
+    updateBounds();
+
+    if (typeof ResizeObserver !== "undefined") {
+      const ro = new ResizeObserver(() => updateBounds());
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+
+    window.addEventListener("resize", updateBounds);
+    return () => window.removeEventListener("resize", updateBounds);
+  }, []);
+
+  // Reset natural size when previewUrl changes
+  useEffect(() => {
+    setImgNaturalSize(null);
+  }, [previewUrl]);
 
   // Regenerate oriented preview URL whenever rotation/straighten/flip changes
   useEffect(() => {
@@ -150,6 +195,34 @@ export function ImageEditorModal({
 
   const cssFilter = useMemo(() => buildCssFilter(editState), [editState]);
 
+  const availW = Math.max(120, stageBounds.width - 28);
+  const availH = Math.max(120, stageBounds.height - 28);
+
+  const displaySize = useMemo(() => {
+    if (!imgNaturalSize || imgNaturalSize.width <= 0 || imgNaturalSize.height <= 0) {
+      return null;
+    }
+    const fitScale = Math.min(availW / imgNaturalSize.width, availH / imgNaturalSize.height);
+    const fitW = Math.max(1, Math.round(imgNaturalSize.width * fitScale));
+    const fitH = Math.max(1, Math.round(imgNaturalSize.height * fitScale));
+    return {
+      width: Math.max(1, Math.round(fitW * stageZoom)),
+      height: Math.max(1, Math.round(fitH * stageZoom)),
+    };
+  }, [availW, availH, imgNaturalSize, stageZoom]);
+
+  const handleStageZoomIn = useCallback(() => {
+    setStageZoom((z) => Math.min(3, Number((z + 0.25).toFixed(2))));
+  }, []);
+
+  const handleStageZoomOut = useCallback(() => {
+    setStageZoom((z) => Math.max(1, Number((z - 0.25).toFixed(2))));
+  }, []);
+
+  const handleStageZoomFit = useCallback(() => {
+    setStageZoom(1);
+  }, []);
+
   const handleRotateLeft = useCallback(() => {
     setEditState((prev) => ({
       ...prev,
@@ -158,6 +231,7 @@ export function ImageEditorModal({
     }));
     setCrop(undefined);
     setPercentCrop(undefined);
+    setStageZoom(1);
   }, []);
 
   const handleRotateRight = useCallback(() => {
@@ -168,6 +242,7 @@ export function ImageEditorModal({
     }));
     setCrop(undefined);
     setPercentCrop(undefined);
+    setStageZoom(1);
   }, []);
 
   const handleFlipH = useCallback(() => {
@@ -206,6 +281,7 @@ export function ImageEditorModal({
     setAspect(undefined);
     setCrop(undefined);
     setPercentCrop(undefined);
+    setStageZoom(1);
   }, []);
 
   const handleApply = useCallback(async () => {
@@ -288,39 +364,119 @@ export function ImageEditorModal({
         <div className={styles.content}>
           {/* Left: Interactive Crop Stage */}
           <div className={styles.stage}>
-            {previewUrl ? (
-              <div className={styles.cropContainer}>
-                <ReactCrop
-                  crop={crop}
-                  onChange={(_, pct) => {
-                    setCrop(pct);
-                    setPercentCrop(pct);
-                  }}
-                  onComplete={(_, pct) => {
-                    setPercentCrop(pct);
-                  }}
-                  aspect={aspect}
-                  minWidth={24}
-                  minHeight={24}
+            <div
+              ref={cropContainerRef}
+              className={styles.cropContainer}
+              onWheel={(e) => {
+                if (!e.ctrlKey && !e.metaKey) return;
+                e.preventDefault();
+                if (e.deltaY < 0) handleStageZoomIn();
+                else handleStageZoomOut();
+              }}
+            >
+              {previewUrl ? (
+                <div className={styles.cropCenterWrap}>
+                  <ReactCrop
+                    className={styles.reactCrop}
+                    style={
+                      displaySize
+                        ? { maxWidth: "none", maxHeight: "none" }
+                        : { maxWidth: `${availW}px`, maxHeight: `${availH}px` }
+                    }
+                    crop={crop}
+                    onChange={(_, pct) => {
+                      setCrop(pct);
+                      setPercentCrop(pct);
+                    }}
+                    onComplete={(_, pct) => {
+                      setPercentCrop(pct);
+                    }}
+                    aspect={aspect}
+                    minWidth={24}
+                    minHeight={24}
+                  >
+                    <img
+                      ref={imgRef}
+                      src={previewUrl}
+                      alt={imageName}
+                      className={styles.stageImg}
+                      onLoad={(e) => {
+                        const nw = e.currentTarget.naturalWidth;
+                        const nh = e.currentTarget.naturalHeight;
+                        if (nw > 0 && nh > 0) {
+                          setImgNaturalSize({ width: nw, height: nh });
+                        }
+                      }}
+                      style={
+                        displaySize
+                          ? {
+                              width: `${displaySize.width}px`,
+                              height: `${displaySize.height}px`,
+                              maxWidth: "none",
+                              maxHeight: "none",
+                              filter: cssFilter,
+                            }
+                          : {
+                              maxWidth: `${availW}px`,
+                              maxHeight: `${availH}px`,
+                              width: "auto",
+                              height: "auto",
+                              filter: cssFilter,
+                            }
+                      }
+                      draggable={false}
+                    />
+                  </ReactCrop>
+                </div>
+              ) : (
+                <div className={styles.stageLoading}>
+                  <Loader2 size={24} className={styles.spin} />
+                </div>
+              )}
+            </div>
+
+            <div className={styles.stageFooter}>
+              <span className={styles.stageHint}>
+                Drag directly on the image to crop · Drag corners or edges to resize
+              </span>
+
+              <div className={styles.stageZoomBar}>
+                <button
+                  type="button"
+                  className={styles.stageZoomBtn}
+                  onClick={handleStageZoomOut}
+                  disabled={stageZoom <= 1}
+                  title="Zoom out preview"
+                  aria-label="Zoom out preview"
                 >
-                  <img
-                    ref={imgRef}
-                    src={previewUrl}
-                    alt={imageName}
-                    className={styles.stageImg}
-                    style={{ filter: cssFilter }}
-                    draggable={false}
-                  />
-                </ReactCrop>
+                  <ZoomOut size={13} />
+                </button>
+                <span className={styles.stageZoomLabel}>
+                  {stageZoom === 1 ? "Fit" : `${Math.round(stageZoom * 100)}%`}
+                </span>
+                <button
+                  type="button"
+                  className={styles.stageZoomBtn}
+                  onClick={handleStageZoomIn}
+                  disabled={stageZoom >= 3}
+                  title="Zoom in preview"
+                  aria-label="Zoom in preview"
+                >
+                  <ZoomIn size={13} />
+                </button>
+                {stageZoom > 1 && (
+                  <button
+                    type="button"
+                    className={styles.stageZoomBtn}
+                    onClick={handleStageZoomFit}
+                    title="Fit full image in view"
+                    aria-label="Fit full image in view"
+                  >
+                    <Maximize2 size={12} />
+                  </button>
+                )}
               </div>
-            ) : (
-              <div className={styles.stageLoading}>
-                <Loader2 size={24} className={styles.spin} />
-              </div>
-            )}
-            <span className={styles.stageHint}>
-              Drag directly on the image to crop · Drag corners or edges to resize
-            </span>
+            </div>
           </div>
 
           {/* Right: Controls Sidebar */}
