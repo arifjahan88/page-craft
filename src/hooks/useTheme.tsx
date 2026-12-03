@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useState, ReactNode } from "react";
+import { trackEvent } from "../utils/analytics";
 
 type Theme = "dark" | "light";
 
@@ -23,7 +24,11 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     localStorage.setItem("pdf-reader-theme", theme);
   }, [theme]);
 
-  const toggleTheme = () => setTheme((t) => (t === "dark" ? "light" : "dark"));
+  const toggleTheme = () => {
+    const next: Theme = theme === "dark" ? "light" : "dark";
+    setTheme(next);
+    trackEvent("theme_change", { theme: next });
+  };
 
   return <ThemeContext.Provider value={{ theme, toggleTheme }}>{children}</ThemeContext.Provider>;
 }

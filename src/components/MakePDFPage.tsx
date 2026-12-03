@@ -52,6 +52,7 @@ import {
   type MakePDFResult,
 } from "../utils/pdfMaker";
 import { type ImageEditState } from "../utils/imageEditor";
+import { trackEvent } from "../utils/analytics";
 import { ImageEditorModal } from "./ImageEditorModal";
 import { ImageLightboxModal } from "./ImageLightboxModal";
 import styles from "./MakePDFPage.module.css";
@@ -297,7 +298,10 @@ export function MakePDFPage({
 
   // ── Add validated files into the sortable queue ───────────────────────────
   const addIncomingFiles = useCallback(
-    (incoming: Array<{ file: Blob; name: string; mimeType: string; size: number }>) => {
+    (
+      incoming: Array<{ file: Blob; name: string; mimeType: string; size: number }>,
+      source: "picker" | "drop" = "picker"
+    ) => {
       if (incoming.length === 0) return;
 
       if (incoming.length > MAX_IMAGES_PER_UPLOAD) {
@@ -343,6 +347,7 @@ export function MakePDFPage({
         setImages((prev) => [...prev, ...accepted]);
         setGeneratedResult(null);
         setProgress(null);
+        trackEvent("make_pdf_upload", { image_count: accepted.length, source });
       }
 
       setWarnings(nextWarnings);
@@ -352,7 +357,7 @@ export function MakePDFPage({
 
   // ── Load image paths from Tauri filesystem ────────────────────────────────
   const loadPathsFromDisk = useCallback(
-    async (paths: string[]) => {
+    async (paths: string[], source: "picker" | "drop" = "picker") => {
       if (paths.length === 0) return;
 
       if (paths.length > MAX_IMAGES_PER_UPLOAD) {
@@ -403,7 +408,7 @@ export function MakePDFPage({
       }
 
       if (loaded.length > 0) {
-        addIncomingFiles(loaded);
+        addIncomingFiles(loaded, source);
       }
       if (readErrors.length > 0) {
         setWarnings((prev) => [...readErrors, ...prev]);
@@ -415,7 +420,7 @@ export function MakePDFPage({
   // Handle OS file drops routed from App.tsx while MakePDFPage is open in Tauri
   useEffect(() => {
     if (!externalDroppedPaths || externalDroppedPaths.length === 0) return;
-    loadPathsFromDisk(externalDroppedPaths);
+    loadPathsFromDisk(externalDroppedPaths, "drop");
     onExternalPathsConsumed?.();
   }, [externalDroppedPaths, loadPathsFromDisk, onExternalPathsConsumed]);
 
@@ -497,7 +502,8 @@ export function MakePDFPage({
             name: f.name,
             mimeType: f.type,
             size: f.size,
-          }))
+          })),
+          "drop"
         );
       }
     },
@@ -539,6 +545,7 @@ export function MakePDFPage({
   // ── View / Edit / Remove / Clear ──────────────────────────────────────────
   const handleViewImage = useCallback((index: number) => {
     setLightboxIndex(index);
+    trackEvent("make_pdf_image_view");
   }, []);
 
   const handleEditImage = useCallback((id: string) => {
@@ -566,6 +573,13 @@ export function MakePDFPage({
       );
       setEditingImageId(null);
       setGeneratedResult(null);
+      trackEvent("make_pdf_image_edit", {
+        has_crop: Boolean(nextEditState.crop),
+        rotated: nextEditState.rotate90 !== 0 || nextEditState.straighten !== 0,
+        flipped: nextEditState.flipH || nextEditState.flipV,
+        filter: nextEditState.filter,
+        modified: isModified,
+      });
     },
     [editingImageId]
   );
@@ -622,6 +636,10 @@ export function MakePDFPage({
 
       if (result && !result.cancelled) {
         setGeneratedResult(result);
+        trackEvent("make_pdf_generate", {
+          page_size: pageSize,
+          image_count: images.length,
+        });
       }
     } catch (err) {
       console.error("Make PDF error:", err);

@@ -1,11 +1,13 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
+import { initAnalytics } from "./utils/analytics";
 import "./styles/globals.css";
 
 const IS_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 async function bootstrap() {
+  initAnalytics();
   let initialFiles: string[] = [];
 
   if (IS_TAURI) {

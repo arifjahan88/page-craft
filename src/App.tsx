@@ -23,6 +23,7 @@ import {
   type ImageFormat,
   type ExtractionProgress,
 } from "./utils/pdfExtractor";
+import { trackPageView, trackEvent } from "./utils/analytics";
 import styles from "./App.module.css";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -101,6 +102,23 @@ function PDFApp({ initialFiles, initialFilePath }: PDFAppProps) {
   } = useRecents();
   const { tabs, activeId, openTab, activateTab, closeTab, closeAllTabs, saveTabState } = useTabs();
 
+  // ── Track virtual SPA screen views ────────────────────────────────────────
+  useEffect(() => {
+    if (activeView === "make-pdf") {
+      trackPageView("/make-pdf", "PageCraft - Make PDF");
+    } else if (state.isLoaded) {
+      trackPageView("/viewer", "PageCraft - PDF Viewer");
+    } else {
+      trackPageView("/home", "PageCraft - Home");
+    }
+  }, [activeView, state.isLoaded]);
+
+  // ── Track opening search ──────────────────────────────────────────────────
+  const handleOpenSearch = useCallback(() => {
+    openSearch();
+    trackEvent("pdf_search");
+  }, [openSearch]);
+
   // ── Go Home: close all open files/tabs and return to home screen ─────────
   const handleGoHome = useCallback(async () => {
     closeAllTabs();
@@ -123,6 +141,7 @@ function PDFApp({ initialFiles, initialFilePath }: PDFAppProps) {
     printAbortControllerRef.current = controller;
 
     try {
+      trackEvent("pdf_print", { page_count: state.totalPages });
       await printPDF({
         buffer: activeTab.buffer,
         fileName: activeTab.fileName,
@@ -134,7 +153,7 @@ function PDFApp({ initialFiles, initialFilePath }: PDFAppProps) {
     } catch (err) {
       console.error("PDF Print error:", err);
     }
-  }, [tabs, activeId, doc]);
+  }, [tabs, activeId, doc, state.totalPages]);
 
   const handleCancelPrint = useCallback(() => {
     printAbortControllerRef.current?.abort();
@@ -154,6 +173,7 @@ function PDFApp({ initialFiles, initialFilePath }: PDFAppProps) {
       abortControllerRef.current = controller;
 
       try {
+        trackEvent("pdf_extract_images", { format, page_count: state.totalPages });
         await extractPDFPagesAsZip({
           doc,
           fileName: state.fileName,
@@ -165,7 +185,7 @@ function PDFApp({ initialFiles, initialFilePath }: PDFAppProps) {
         console.error("PDF Extraction error:", err);
       }
     },
-    [doc, state.fileName]
+    [doc, state.fileName, state.totalPages]
   );
 
   const handleCancelExtract = useCallback(() => {
@@ -201,9 +221,13 @@ function PDFApp({ initialFiles, initialFilePath }: PDFAppProps) {
 
   // ── Core loader: multiple buffers → tabs → active PDF ──────────────────────
   const loadMultipleBuffers = useCallback(
-    async (items: Array<{ buffer: ArrayBuffer; fileName: string; filePath: string }>) => {
+    async (
+      items: Array<{ buffer: ArrayBuffer; fileName: string; filePath: string }>,
+      source: "dialog" | "drop" | "recent" | "generated" | "cli" = "dialog"
+    ) => {
       if (items.length === 0) return;
       const capped = items.slice(0, 10);
+      trackEvent("pdf_open", { file_count: capped.length, source });
       let targetTabId: string | null = null;
       let targetBuffer: ArrayBuffer | null = null;
       let targetFileName: string | null = null;
@@ -250,7 +274,10 @@ function PDFApp({ initialFiles, initialFilePath }: PDFAppProps) {
 
   // ── Load multiple files from OS file paths ─────────────────────────────────
   const loadMultiplePaths = useCallback(
-    async (filePaths: string[]) => {
+    async (
+      filePaths: string[],
+      source: "dialog" | "drop" | "recent" | "generated" | "cli" = "dialog"
+    ) => {
       if (filePaths.length === 0) return;
       const capped = filePaths.slice(0, 10);
       try {
@@ -265,7 +292,7 @@ function PDFApp({ initialFiles, initialFilePath }: PDFAppProps) {
             filePath: path,
           });
         }
-        await loadMultipleBuffers(items);
+        await loadMultipleBuffers(items, source);
       } catch (err) {
         console.error("Failed to open files from paths:", err);
         setPendingFile(false);
@@ -276,8 +303,12 @@ function PDFApp({ initialFiles, initialFilePath }: PDFAppProps) {
 
   // ── Load from single path ──────────────────────────────────────────────────
   const loadFromPath = useCallback(
-    async (filePath: string, _fileName?: string) => {
-      await loadMultiplePaths([filePath]);
+    async (
+      filePath: string,
+      _fileName?: string,
+      source: "dialog" | "drop" | "recent" | "generated" | "cli" = "recent"
+    ) => {
+      await loadMultiplePaths([filePath], source);
     },
     [loadMultiplePaths]
   );
@@ -301,7 +332,7 @@ function PDFApp({ initialFiles, initialFilePath }: PDFAppProps) {
       return;
     }
 
-    loadMultiplePaths(startingFiles);
+    loadMultiplePaths(startingFiles, "cli");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -321,7 +352,7 @@ function PDFApp({ initialFiles, initialFilePath }: PDFAppProps) {
           try {
             const files = await invoke<string[]>("take_pending_files");
             if (files && files.length > 0 && isMounted) {
-              await loadMultiplePaths(files);
+              await loadMultiplePaths(files, "cli");
             }
           } catch (e) {
             console.error("Failed to load pending files:", e);
@@ -356,7 +387,7 @@ function PDFApp({ initialFiles, initialFilePath }: PDFAppProps) {
               p.toLowerCase().endsWith(".pdf")
             );
             if (pdfPaths.length > 0) {
-              await loadMultiplePaths(pdfPaths);
+              await loadMultiplePaths(pdfPaths, "drop");
             }
           }
         });
@@ -454,7 +485,7 @@ function PDFApp({ initialFiles, initialFilePath }: PDFAppProps) {
           filePath: (f as unknown as { path?: string }).path || "",
         }))
       );
-      await loadMultipleBuffers(items);
+      await loadMultipleBuffers(items, "drop");
     },
     [loadMultipleBuffers]
   );
@@ -479,7 +510,7 @@ function PDFApp({ initialFiles, initialFilePath }: PDFAppProps) {
 
   const handleOpenGeneratedPDF = useCallback(
     async (buffer: ArrayBuffer, fileName: string, filePath: string) => {
-      await loadMultipleBuffers([{ buffer, fileName, filePath }]);
+      await loadMultipleBuffers([{ buffer, fileName, filePath }], "generated");
     },
     [loadMultipleBuffers]
   );
@@ -500,7 +531,7 @@ function PDFApp({ initialFiles, initialFilePath }: PDFAppProps) {
       // 2. Check IndexedDB cached buffer (browser mode / offline persistence)
       const cachedBuffer = await getPDFBuffer(fileName);
       if (cachedBuffer) {
-        await loadMultipleBuffers([{ buffer: cachedBuffer, fileName, filePath }]);
+        await loadMultipleBuffers([{ buffer: cachedBuffer, fileName, filePath }], "recent");
         return;
       }
 
@@ -556,7 +587,7 @@ function PDFApp({ initialFiles, initialFilePath }: PDFAppProps) {
         }
 
         if (items.length > 0) {
-          await loadMultipleBuffers(items);
+          await loadMultipleBuffers(items, "recent");
         }
       } catch (err) {
         console.error("Failed to open multiple recents:", err);
@@ -628,7 +659,7 @@ function PDFApp({ initialFiles, initialFilePath }: PDFAppProps) {
 
       if (ctrl && e.key === "f") {
         e.preventDefault();
-        openSearch();
+        handleOpenSearch();
       }
       if (ctrl && e.key === "o") {
         e.preventDefault();
@@ -662,7 +693,7 @@ function PDFApp({ initialFiles, initialFilePath }: PDFAppProps) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [
-    openSearch,
+    handleOpenSearch,
     handleOpenFile,
     handleFitToWidth,
     handlePrint,
@@ -712,7 +743,7 @@ function PDFApp({ initialFiles, initialFilePath }: PDFAppProps) {
             onZoomFit={zoomFit}
             onZoomSet={setZoom}
             onFitToWidth={handleFitToWidth}
-            onOpenSearch={openSearch}
+            onOpenSearch={handleOpenSearch}
             onCloseSearch={closeSearch}
             onSearch={searchPDF}
             onNextMatch={goToNextMatch}
