@@ -10,7 +10,7 @@ import { PDFViewer } from "./components/PDFViewer";
 import { StatusBar } from "./components/StatusBar";
 import { ExtractionProgressModal } from "./components/ExtractionProgressModal";
 import { PrintProgressModal } from "./components/PrintProgressModal";
-import { MakePDFModal } from "./components/MakePDFModal";
+import { MakePDFPage } from "./components/MakePDFPage";
 import {
   savePDFBuffer,
   getPDFBuffer,
@@ -61,11 +61,11 @@ function PDFApp({ initialFiles, initialFilePath }: PDFAppProps) {
   const abortControllerRef = useRef<AbortController | null>(null);
   const [printProgress, setPrintProgress] = useState<PrintProgress | null>(null);
   const printAbortControllerRef = useRef<AbortController | null>(null);
-  const [isMakePDFOpen, setIsMakePDFOpen] = useState(false);
+  const [activeView, setActiveView] = useState<"viewer" | "make-pdf">("viewer");
   const [makePDFDroppedPaths, setMakePDFDroppedPaths] = useState<string[] | null>(null);
   const [isMakePDFExternalDragOver, setIsMakePDFExternalDragOver] = useState(false);
   const isMakePDFOpenRef = useRef(false);
-  isMakePDFOpenRef.current = isMakePDFOpen;
+  isMakePDFOpenRef.current = activeView === "make-pdf";
 
   // ── Hooks ──────────────────────────────────────────────────────────────────
   const {
@@ -459,16 +459,16 @@ function PDFApp({ initialFiles, initialFilePath }: PDFAppProps) {
     [loadMultipleBuffers]
   );
 
-  // ── Make PDF modal handlers ────────────────────────────────────────────────
+  // ── Make PDF page navigation handlers ──────────────────────────────────────
   const handleOpenMakePDF = useCallback(() => {
     setIsDraggingOver(false);
     setMakePDFDroppedPaths(null);
     setIsMakePDFExternalDragOver(false);
-    setIsMakePDFOpen(true);
+    setActiveView("make-pdf");
   }, []);
 
   const handleCloseMakePDF = useCallback(() => {
-    setIsMakePDFOpen(false);
+    setActiveView("viewer");
     setMakePDFDroppedPaths(null);
     setIsMakePDFExternalDragOver(false);
   }, []);
@@ -682,106 +682,109 @@ function PDFApp({ initialFiles, initialFilePath }: PDFAppProps) {
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
     >
-      <Toolbar
-        isLoaded={state.isLoaded}
-        fileName={state.fileName}
-        currentPage={state.currentPage}
-        totalPages={state.totalPages}
-        zoom={state.zoom}
-        zoomMin={ZOOM_MIN}
-        zoomMax={ZOOM_MAX}
-        searchState={searchState}
-        onGoHome={handleGoHome}
-        onOpenFile={handleOpenFile}
-        onOpenMakePDF={handleOpenMakePDF}
-        onPrevPage={prevPage}
-        onNextPage={nextPage}
-        onGoToPage={goToPage}
-        onZoomIn={zoomIn}
-        onZoomOut={zoomOut}
-        onZoomFit={zoomFit}
-        onZoomSet={setZoom}
-        onFitToWidth={handleFitToWidth}
-        onOpenSearch={openSearch}
-        onCloseSearch={closeSearch}
-        onSearch={searchPDF}
-        onNextMatch={goToNextMatch}
-        onPrevMatch={goToPrevMatch}
-        onPrint={handlePrint}
-        onExtract={handleExtract}
-        isExtracting={
-          extractionProgress?.stage === "rendering" || extractionProgress?.stage === "compressing"
-        }
-      />
-
-      <TabBar
-        tabs={tabs}
-        activeId={activeId}
-        onActivate={handleActivateTab}
-        onClose={handleCloseTab}
-        onNewTab={handleOpenFile}
-      />
-
-      <PDFViewer
-        ref={containerRef}
-        doc={doc}
-        totalPages={state.totalPages}
-        currentPage={state.currentPage}
-        onGoToPage={goToPage}
-        searchQuery={searchState.query}
-        isDraggingOver={isDraggingOver}
-        isLoaded={state.isLoaded}
-        isLoading={state.isLoading}
-        initializing={pendingFile}
-        error={state.error}
-        zoom={state.zoom}
-        onZoomIn={zoomIn}
-        onZoomOut={zoomOut}
-        onZoomSet={setZoom}
-        onOpenFile={handleOpenFile}
-        onOpenMakePDF={handleOpenMakePDF}
-        onNextPage={nextPage}
-        onPrevPage={prevPage}
-        recents={recents}
-        onOpenRecent={handleOpenRecent}
-        onOpenMultipleRecents={handleOpenMultipleRecents}
-        onRemoveRecent={handleRemoveRecent}
-        onRemoveMultipleRecents={handleRemoveMultipleRecents}
-        onClearAllRecents={handleClearAllRecents}
-      />
-
-      <StatusBar
-        isLoaded={state.isLoaded}
-        currentPage={state.currentPage}
-        totalPages={state.totalPages}
-        zoom={state.zoom}
-        fileName={state.fileName}
-      />
-
-      {extractionProgress && (
-        <ExtractionProgressModal
-          progress={extractionProgress}
-          onCancel={handleCancelExtract}
-          onClose={handleCloseExtractModal}
-        />
-      )}
-
-      {printProgress && (
-        <PrintProgressModal
-          progress={printProgress}
-          onCancel={handleCancelPrint}
-          onClose={handleClosePrintModal}
-        />
-      )}
-
-      {isMakePDFOpen && (
-        <MakePDFModal
-          onClose={handleCloseMakePDF}
+      {activeView === "make-pdf" ? (
+        <MakePDFPage
+          onBack={handleCloseMakePDF}
           onOpenGeneratedPDF={handleOpenGeneratedPDF}
           externalDroppedPaths={makePDFDroppedPaths}
           onExternalPathsConsumed={handleConsumeMakePDFPaths}
           isExternalFileDragOver={isMakePDFExternalDragOver}
         />
+      ) : (
+        <>
+          <Toolbar
+            isLoaded={state.isLoaded}
+            fileName={state.fileName}
+            currentPage={state.currentPage}
+            totalPages={state.totalPages}
+            zoom={state.zoom}
+            zoomMin={ZOOM_MIN}
+            zoomMax={ZOOM_MAX}
+            searchState={searchState}
+            onGoHome={handleGoHome}
+            onOpenFile={handleOpenFile}
+            onOpenMakePDF={handleOpenMakePDF}
+            onPrevPage={prevPage}
+            onNextPage={nextPage}
+            onGoToPage={goToPage}
+            onZoomIn={zoomIn}
+            onZoomOut={zoomOut}
+            onZoomFit={zoomFit}
+            onZoomSet={setZoom}
+            onFitToWidth={handleFitToWidth}
+            onOpenSearch={openSearch}
+            onCloseSearch={closeSearch}
+            onSearch={searchPDF}
+            onNextMatch={goToNextMatch}
+            onPrevMatch={goToPrevMatch}
+            onPrint={handlePrint}
+            onExtract={handleExtract}
+            isExtracting={
+              extractionProgress?.stage === "rendering" ||
+              extractionProgress?.stage === "compressing"
+            }
+          />
+
+          <TabBar
+            tabs={tabs}
+            activeId={activeId}
+            onActivate={handleActivateTab}
+            onClose={handleCloseTab}
+            onNewTab={handleOpenFile}
+          />
+
+          <PDFViewer
+            ref={containerRef}
+            doc={doc}
+            totalPages={state.totalPages}
+            currentPage={state.currentPage}
+            onGoToPage={goToPage}
+            searchQuery={searchState.query}
+            isDraggingOver={isDraggingOver}
+            isLoaded={state.isLoaded}
+            isLoading={state.isLoading}
+            initializing={pendingFile}
+            error={state.error}
+            zoom={state.zoom}
+            onZoomIn={zoomIn}
+            onZoomOut={zoomOut}
+            onZoomSet={setZoom}
+            onOpenFile={handleOpenFile}
+            onOpenMakePDF={handleOpenMakePDF}
+            onNextPage={nextPage}
+            onPrevPage={prevPage}
+            recents={recents}
+            onOpenRecent={handleOpenRecent}
+            onOpenMultipleRecents={handleOpenMultipleRecents}
+            onRemoveRecent={handleRemoveRecent}
+            onRemoveMultipleRecents={handleRemoveMultipleRecents}
+            onClearAllRecents={handleClearAllRecents}
+          />
+
+          <StatusBar
+            isLoaded={state.isLoaded}
+            currentPage={state.currentPage}
+            totalPages={state.totalPages}
+            zoom={state.zoom}
+            fileName={state.fileName}
+          />
+
+          {extractionProgress && (
+            <ExtractionProgressModal
+              progress={extractionProgress}
+              onCancel={handleCancelExtract}
+              onClose={handleCloseExtractModal}
+            />
+          )}
+
+          {printProgress && (
+            <PrintProgressModal
+              progress={printProgress}
+              onCancel={handleCancelPrint}
+              onClose={handleClosePrintModal}
+            />
+          )}
+        </>
       )}
     </div>
   );

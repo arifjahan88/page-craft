@@ -22,6 +22,7 @@ import {
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import {
+  ArrowLeft,
   ImagePlus,
   UploadCloud,
   X,
@@ -31,7 +32,12 @@ import {
   CheckCircle2,
   Loader2,
   FileOutput,
+  Eye,
+  SlidersHorizontal,
+  Sun,
+  Moon,
 } from "lucide-react";
+import { useTheme } from "../hooks/useTheme";
 import {
   MAX_IMAGES_PER_UPLOAD,
   MAX_TOTAL_IMAGES,
@@ -45,20 +51,26 @@ import {
   type MakePDFProgress,
   type MakePDFResult,
 } from "../utils/pdfMaker";
-import styles from "./MakePDFModal.module.css";
+import { type ImageEditState } from "../utils/imageEditor";
+import { ImageEditorModal } from "./ImageEditorModal";
+import { ImageLightboxModal } from "./ImageLightboxModal";
+import styles from "./MakePDFPage.module.css";
 
 const IS_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 interface UploadedImageItem {
   id: string;
+  originalFile: Blob;
   file: Blob;
   name: string;
   size: number;
   previewUrl: string;
+  editState?: ImageEditState;
+  isEdited: boolean;
 }
 
-interface MakePDFModalProps {
-  onClose: () => void;
+interface MakePDFPageProps {
+  onBack: () => void;
   onOpenGeneratedPDF?: (buffer: ArrayBuffer, fileName: string, filePath: string) => void;
   externalDroppedPaths?: string[] | null;
   onExternalPathsConsumed?: () => void;
@@ -93,10 +105,19 @@ interface SortableImageCardProps {
   item: UploadedImageItem;
   pageNumber: number;
   disabled: boolean;
+  onView: (index: number) => void;
+  onEdit: (id: string) => void;
   onRemove: (id: string) => void;
 }
 
-function SortableImageCard({ item, pageNumber, disabled, onRemove }: SortableImageCardProps) {
+function SortableImageCard({
+  item,
+  pageNumber,
+  disabled,
+  onView,
+  onEdit,
+  onRemove,
+}: SortableImageCardProps) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: item.id,
     disabled,
@@ -122,21 +143,51 @@ function SortableImageCard({ item, pageNumber, disabled, onRemove }: SortableIma
     >
       <div className={styles.thumbWrap}>
         <span className={styles.pageBadge}>{pageNumber}</span>
+        {item.isEdited && <span className={styles.editedBadge}>Edited</span>}
         <img src={item.previewUrl} alt={item.name} className={styles.thumbImg} draggable={false} />
+
         {!disabled && (
-          <button
-            type="button"
-            className={styles.removeCardBtn}
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={(e) => {
-              e.stopPropagation();
-              onRemove(item.id);
-            }}
-            title={`Remove ${item.name}`}
-            aria-label={`Remove ${item.name}`}
-          >
-            <X size={13} strokeWidth={2.5} />
-          </button>
+          <div className={styles.cardActions}>
+            <button
+              type="button"
+              className={styles.cardActionBtn}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                onView(pageNumber - 1);
+              }}
+              title={`View ${item.name} full screen`}
+              aria-label={`View ${item.name} full screen`}
+            >
+              <Eye size={13} strokeWidth={2.2} />
+            </button>
+            <button
+              type="button"
+              className={styles.cardActionBtn}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                onEdit(item.id);
+              }}
+              title={`Edit ${item.name}`}
+              aria-label={`Edit ${item.name}`}
+            >
+              <SlidersHorizontal size={13} strokeWidth={2.2} />
+            </button>
+            <button
+              type="button"
+              className={`${styles.cardActionBtn} ${styles.cardActionDanger}`}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                onRemove(item.id);
+              }}
+              title={`Remove ${item.name}`}
+              aria-label={`Remove ${item.name}`}
+            >
+              <X size={13} strokeWidth={2.5} />
+            </button>
+          </div>
         )}
       </div>
 
@@ -151,13 +202,14 @@ function SortableImageCard({ item, pageNumber, disabled, onRemove }: SortableIma
   );
 }
 
-export function MakePDFModal({
-  onClose,
+export function MakePDFPage({
+  onBack,
   onOpenGeneratedPDF,
   externalDroppedPaths,
   onExternalPathsConsumed,
   isExternalFileDragOver = false,
-}: MakePDFModalProps) {
+}: MakePDFPageProps) {
+  const { theme, toggleTheme } = useTheme();
   const [images, setImages] = useState<UploadedImageItem[]>([]);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [batchError, setBatchError] = useState<string | null>(null);
@@ -165,6 +217,10 @@ export function MakePDFModal({
   const [fileNameError, setFileNameError] = useState<string | null>(null);
   const [pageSize, setPageSize] = useState<PDFPageSize>("fit");
   const [isFileDragOver, setIsFileDragOver] = useState(false);
+
+  // Sub-modals: Image Editor & Full-Screen Lightbox
+  const [editingImageId, setEditingImageId] = useState<string | null>(null);
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
 
   // @dnd-kit pointer-event sorting state (works natively in Tauri & browsers)
   const [activeDragId, setActiveDragId] = useState<string | null>(null);
@@ -188,7 +244,6 @@ export function MakePDFModal({
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const fileNameInputRef = useRef<HTMLInputElement>(null);
-  const overlayPointerDownRef = useRef(false);
   const imagesRef = useRef<UploadedImageItem[]>([]);
   imagesRef.current = images;
 
@@ -201,6 +256,10 @@ export function MakePDFModal({
   const activeItem = useMemo(
     () => (activeDragId ? (images.find((img) => img.id === activeDragId) ?? null) : null),
     [activeDragId, images]
+  );
+  const editingItem = useMemo(
+    () => (editingImageId ? (images.find((img) => img.id === editingImageId) ?? null) : null),
+    [editingImageId, images]
   );
   const activeOverlayPageNumber = useMemo(() => {
     if (!activeDragId) return 1;
@@ -220,21 +279,21 @@ export function MakePDFModal({
     };
   }, []);
 
-  // Escape key to close (or cancel while generating; ignored while dragging)
+  // Escape key to navigate back (ignored when sub-modals or dragging are active)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      if (activeDragId) return; // let @dnd-kit cancel the active drag
+      if (activeDragId || editingImageId !== null || lightboxIndex !== null) return;
       e.preventDefault();
       if (isGenerating) {
         abortControllerRef.current?.abort();
       } else {
-        onClose();
+        onBack();
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [activeDragId, isGenerating, onClose]);
+  }, [activeDragId, editingImageId, lightboxIndex, isGenerating, onBack]);
 
   // ── Add validated files into the sortable queue ───────────────────────────
   const addIncomingFiles = useCallback(
@@ -271,10 +330,12 @@ export function MakePDFModal({
         const previewUrl = URL.createObjectURL(item.file);
         accepted.push({
           id: nextImageId(),
+          originalFile: item.file,
           file: item.file,
           name: item.name,
           size: item.size,
           previewUrl,
+          isEdited: false,
         });
       }
 
@@ -351,7 +412,7 @@ export function MakePDFModal({
     [addIncomingFiles]
   );
 
-  // Handle OS file drops routed from App.tsx while modal is open in Tauri
+  // Handle OS file drops routed from App.tsx while MakePDFPage is open in Tauri
   useEffect(() => {
     if (!externalDroppedPaths || externalDroppedPaths.length === 0) return;
     loadPathsFromDisk(externalDroppedPaths);
@@ -401,25 +462,27 @@ export function MakePDFModal({
     [addIncomingFiles]
   );
 
-  // ── HTML5 File Drag & Drop onto Modal (Web Browser) ───────────────────────
-  const handleModalDragOver = useCallback(
+  // ── HTML5 File Drag & Drop onto Page (Web Browser) ────────────────────────
+  const handlePageDragOver = useCallback(
     (e: React.DragEvent) => {
+      if (editingImageId !== null || lightboxIndex !== null) return;
       if (e.dataTransfer.types.includes("Files")) {
         e.preventDefault();
         e.stopPropagation();
         if (!isGenerating) setIsFileDragOver(true);
       }
     },
-    [isGenerating]
+    [editingImageId, lightboxIndex, isGenerating]
   );
 
-  const handleModalDragLeave = useCallback((e: React.DragEvent) => {
+  const handlePageDragLeave = useCallback((e: React.DragEvent) => {
     if (e.currentTarget.contains(e.relatedTarget as Node)) return;
     setIsFileDragOver(false);
   }, []);
 
-  const handleModalDrop = useCallback(
+  const handlePageDrop = useCallback(
     (e: React.DragEvent) => {
+      if (editingImageId !== null || lightboxIndex !== null) return;
       if (!e.dataTransfer.types.includes("Files")) return;
       e.preventDefault();
       e.stopPropagation();
@@ -438,7 +501,7 @@ export function MakePDFModal({
         );
       }
     },
-    [isGenerating, addIncomingFiles]
+    [editingImageId, lightboxIndex, isGenerating, addIncomingFiles]
   );
 
   // ── @dnd-kit Pointer-Based Drag-and-Drop Sorting ──────────────────────────
@@ -473,7 +536,40 @@ export function MakePDFModal({
     setOverDragId(null);
   }, []);
 
-  // ── Remove / Clear ────────────────────────────────────────────────────────
+  // ── View / Edit / Remove / Clear ──────────────────────────────────────────
+  const handleViewImage = useCallback((index: number) => {
+    setLightboxIndex(index);
+  }, []);
+
+  const handleEditImage = useCallback((id: string) => {
+    setEditingImageId(id);
+  }, []);
+
+  const handleApplyImageEdit = useCallback(
+    (editedBlob: Blob, nextEditState: ImageEditState, isModified: boolean) => {
+      if (!editingImageId) return;
+      const newPreviewUrl = URL.createObjectURL(editedBlob);
+
+      setImages((prev) =>
+        prev.map((item) => {
+          if (item.id !== editingImageId) return item;
+          URL.revokeObjectURL(item.previewUrl);
+          return {
+            ...item,
+            file: editedBlob,
+            size: editedBlob.size,
+            previewUrl: newPreviewUrl,
+            editState: nextEditState,
+            isEdited: isModified,
+          };
+        })
+      );
+      setEditingImageId(null);
+      setGeneratedResult(null);
+    },
+    [editingImageId]
+  );
+
   const handleRemoveImage = useCallback((id: string) => {
     setImages((prev) => {
       const target = prev.find((item) => item.id === id);
@@ -492,6 +588,8 @@ export function MakePDFModal({
     setBatchError(null);
     setProgress(null);
     setGeneratedResult(null);
+    setEditingImageId(null);
+    setLightboxIndex(null);
   }, []);
 
   // ── Start Making PDF ──────────────────────────────────────────────────────
@@ -537,8 +635,8 @@ export function MakePDFModal({
       generatedResult.fileName,
       generatedResult.savedPath
     );
-    onClose();
-  }, [generatedResult, onOpenGeneratedPDF, onClose]);
+    onBack();
+  }, [generatedResult, onOpenGeneratedPDF, onBack]);
 
   const isAnyFileDragOver = isFileDragOver || isExternalFileDragOver;
   const visibleWarnings = warnings.slice(0, 4);
@@ -555,71 +653,68 @@ export function MakePDFModal({
 
   return (
     <div
-      className={styles.overlay}
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="make-pdf-modal-title"
-      onPointerDown={(e) => {
-        overlayPointerDownRef.current = e.target === e.currentTarget;
-      }}
-      onClick={(e) => {
-        if (overlayPointerDownRef.current && e.target === e.currentTarget && !isGenerating) {
-          onClose();
-        }
-        overlayPointerDownRef.current = false;
-      }}
-      onDragOver={handleModalDragOver}
-      onDragLeave={handleModalDragLeave}
-      onDrop={handleModalDrop}
+      className={`${styles.page} ${isAnyFileDragOver ? styles.pageFileDragOver : ""}`}
+      onDragOver={handlePageDragOver}
+      onDragLeave={handlePageDragLeave}
+      onDrop={handlePageDrop}
     >
-      <div
-        className={`${styles.modal} ${isAnyFileDragOver ? styles.modalFileDragOver : ""}`}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <input
-          ref={fileInputRef}
-          type="file"
-          multiple
-          accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
-          className={styles.hiddenInput}
-          onChange={handleFileInputChange}
-        />
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+        className={styles.hiddenInput}
+        onChange={handleFileInputChange}
+      />
 
-        {/* ── Header ── */}
-        <div className={styles.header}>
-          <div className={styles.headerLeft}>
-            <div className={styles.iconWrap}>
-              <ImagePlus size={20} strokeWidth={2} />
-            </div>
-            <div className={styles.headerText}>
-              <h3 id="make-pdf-modal-title" className={styles.title}>
-                Make PDF from Images
-              </h3>
-              <span className={styles.subtitle}>
-                Upload images, drag cards to sort page order, then export as PDF
-              </span>
-            </div>
+      {/* ── Top Navigation Header ── */}
+      <header className={styles.header}>
+        <div className={styles.headerLeft}>
+          <button
+            type="button"
+            className={styles.backBtn}
+            onClick={onBack}
+            disabled={isGenerating}
+            title="Back (Esc)"
+          >
+            <ArrowLeft size={16} strokeWidth={2.2} />
+            <span>Back</span>
+          </button>
+
+          <div className={styles.divider} />
+
+          <div className={styles.iconWrap}>
+            <ImagePlus size={18} strokeWidth={2} />
           </div>
-
-          <div className={styles.headerRight}>
-            <span className={styles.countPill}>
-              {images.length} {images.length === 1 ? "image" : "images"}
+          <div className={styles.headerText}>
+            <h1 className={styles.title}>Make PDF from Images</h1>
+            <span className={styles.subtitle}>
+              Upload images, preview or edit pages, drag to reorder, then export as PDF
             </span>
-            <button
-              type="button"
-              className={styles.closeBtn}
-              onClick={onClose}
-              disabled={isGenerating}
-              title="Close (Esc)"
-              aria-label="Close Make PDF modal"
-            >
-              <X size={16} strokeWidth={2.2} />
-            </button>
           </div>
         </div>
 
-        {/* ── Body ── */}
-        <div className={styles.body}>
+        <div className={styles.headerRight}>
+          <span
+            className={`${styles.countPill} ${images.length >= MAX_TOTAL_IMAGES ? styles.countPillFull : ""}`}
+          >
+            {images.length} {images.length === 1 ? "image" : "images"}
+          </span>
+          <button
+            type="button"
+            className={styles.themeBtn}
+            onClick={toggleTheme}
+            title={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
+            aria-label="Toggle theme"
+          >
+            {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
+          </button>
+        </div>
+      </header>
+
+      {/* ── Main Scrollable Workspace ── */}
+      <main className={styles.body}>
+        <div className={styles.bodyInner}>
           {/* Strict Batch Limit Error (> 20 selected at once) */}
           {batchError && (
             <div className={styles.errorBanner} role="alert">
@@ -690,7 +785,7 @@ export function MakePDFModal({
             </div>
           )}
 
-          {/* Empty Dropzone OR Sortable Image List */}
+          {/* Empty Dropzone OR Sortable Image Grid */}
           {images.length === 0 ? (
             <div
               className={`${styles.dropzone} ${isAnyFileDragOver ? styles.dropzoneActive : ""}`}
@@ -705,13 +800,13 @@ export function MakePDFModal({
               }}
             >
               <div className={styles.dropzoneIcon}>
-                <UploadCloud size={26} strokeWidth={1.8} />
+                <UploadCloud size={30} strokeWidth={1.8} />
               </div>
               <span className={styles.dropzoneTitle}>
                 {isAnyFileDragOver ? "Drop images to add" : "Click to upload or drag & drop images"}
               </span>
               <span className={styles.dropzoneHint}>
-                Select multiple images at once and reorder them before generating your PDF
+                Select multiple images, view or edit each page, and drag cards to reorder
               </span>
               <div className={styles.specChips}>
                 <span className={styles.specChip}>JPG / JPEG / PNG / WebP</span>
@@ -734,7 +829,9 @@ export function MakePDFModal({
                     <ImagePlus size={14} strokeWidth={2} />
                     <span>Add More Images</span>
                   </button>
-                  <span className={styles.sortHint}>Drag and drop cards to change page order</span>
+                  <span className={styles.sortHint}>
+                    Drag cards to reorder · Hover a card to View or Edit
+                  </span>
                 </div>
 
                 <button
@@ -764,6 +861,8 @@ export function MakePDFModal({
                         item={item}
                         pageNumber={idx + 1}
                         disabled={isGenerating}
+                        onView={handleViewImage}
+                        onEdit={handleEditImage}
                         onRemove={handleRemoveImage}
                       />
                     ))}
@@ -775,6 +874,7 @@ export function MakePDFModal({
                     <div className={`${styles.card} ${styles.cardOverlay}`}>
                       <div className={styles.thumbWrap}>
                         <span className={styles.pageBadge}>{activeOverlayPageNumber}</span>
+                        {activeItem.isEdited && <span className={styles.editedBadge}>Edited</span>}
                         <img
                           src={activeItem.previewUrl}
                           alt={activeItem.name}
@@ -809,9 +909,11 @@ export function MakePDFModal({
             </div>
           )}
         </div>
+      </main>
 
-        {/* ── Footer Settings & Actions ── */}
-        <div className={styles.footerWrap}>
+      {/* ── Docked Footer Settings & Actions ── */}
+      <footer className={styles.footerWrap}>
+        <div className={styles.footerInner}>
           <div className={styles.settingsRow}>
             <div className={styles.fieldGroup}>
               <label htmlFor="make-pdf-filename" className={styles.fieldLabel}>
@@ -873,49 +975,72 @@ export function MakePDFModal({
                   className={`${styles.segmentBtn} ${pageSize === "a4" ? styles.segmentBtnActive : ""}`}
                   onClick={() => setPageSize("a4")}
                   disabled={isGenerating}
+                  title="Standard A4 Portrait (210 × 297 mm) — all images fit inside A4 width"
                 >
-                  A4
+                  A4 (210×297 mm)
                 </button>
               </div>
             </div>
-          </div>
 
-          <div className={styles.actionsRow}>
-            <button
-              type="button"
-              className={styles.cancelBtn}
-              onClick={() => {
-                if (isGenerating) {
-                  abortControllerRef.current?.abort();
-                } else {
-                  onClose();
-                }
-              }}
-            >
-              {isGenerating ? "Cancel" : "Close"}
-            </button>
+            <div className={styles.actionsRow}>
+              <button
+                type="button"
+                className={styles.cancelBtn}
+                onClick={() => {
+                  if (isGenerating) {
+                    abortControllerRef.current?.abort();
+                  } else {
+                    onBack();
+                  }
+                }}
+              >
+                {isGenerating ? "Cancel" : "Back"}
+              </button>
 
-            <button
-              type="button"
-              className={styles.startBtn}
-              onClick={handleStartMakingPDF}
-              disabled={images.length === 0 || isGenerating}
-            >
-              {isGenerating ? (
-                <>
-                  <Loader2 size={15} className={styles.spin} />
-                  <span>Making PDF…</span>
-                </>
-              ) : (
-                <>
-                  <FileOutput size={15} strokeWidth={2.2} />
-                  <span>Start Making PDF</span>
-                </>
-              )}
-            </button>
+              <button
+                type="button"
+                className={styles.startBtn}
+                onClick={handleStartMakingPDF}
+                disabled={images.length === 0 || isGenerating}
+              >
+                {isGenerating ? (
+                  <>
+                    <Loader2 size={15} className={styles.spin} />
+                    <span>Making PDF…</span>
+                  </>
+                ) : (
+                  <>
+                    <FileOutput size={15} strokeWidth={2.2} />
+                    <span>Start Making PDF</span>
+                  </>
+                )}
+              </button>
+            </div>
           </div>
         </div>
-      </div>
+      </footer>
+
+      {/* ── Image Editor Modal ── */}
+      {editingItem && (
+        <ImageEditorModal
+          imageName={editingItem.name}
+          originalFile={editingItem.originalFile}
+          initialEditState={editingItem.editState}
+          onClose={() => setEditingImageId(null)}
+          onApply={handleApplyImageEdit}
+        />
+      )}
+
+      {/* ── Full-Screen Animated Image Viewer (Lightbox) ── */}
+      {lightboxIndex !== null && images.length > 0 && (
+        <ImageLightboxModal
+          images={images}
+          currentIndex={lightboxIndex}
+          onChangeIndex={setLightboxIndex}
+          onEdit={handleEditImage}
+          onClose={() => setLightboxIndex(null)}
+        />
+      )}
     </div>
   );
 }
