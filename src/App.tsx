@@ -1,5 +1,6 @@
 import { useRef, useCallback, useEffect, useState } from "react";
 import React from "react";
+import { Analytics } from "@vercel/analytics/react";
 import { ThemeProvider } from "./hooks/useTheme";
 import { usePDF } from "./hooks/usePDF";
 import { useRecents, type RecentFile } from "./hooks/useRecents";
@@ -799,6 +800,7 @@ export default function App({
   return (
     <ThemeProvider>
       <PDFApp initialFiles={initialFiles} initialFilePath={initialFilePath} />
+      <Analytics />
     </ThemeProvider>
   );
 }
