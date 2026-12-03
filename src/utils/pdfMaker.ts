@@ -241,9 +241,10 @@ function computePageLayout(
   offsetY: number;
 } {
   if (pageSize === "a4") {
-    const isLandscape = imgW > imgH;
-    const pageW = isLandscape ? A4_PORTRAIT_H : A4_PORTRAIT_W;
-    const pageH = isLandscape ? A4_PORTRAIT_W : A4_PORTRAIT_H;
+    // Strictly A4 Portrait (210 × 297 mm = 595.28 × 841.89 pt) so every page
+    // stays inside A4 width regardless of image orientation.
+    const pageW = A4_PORTRAIT_W;
+    const pageH = A4_PORTRAIT_H;
     const availW = pageW - A4_MARGIN * 2;
     const availH = pageH - A4_MARGIN * 2;
     const scale = Math.min(availW / imgW, availH / imgH);
@@ -312,11 +313,12 @@ export function buildPdfFromJpegs(pages: EncodedPageImage[], pageSize: PDFPageSi
     const layout = computePageLayout(img.width, img.height, pageSize);
 
     // Page Object
+    const box = `[0 0 ${layout.pageW.toFixed(2)} ${layout.pageH.toFixed(2)}]`;
     offsets[pageObjId] = currentOffset;
     pushText(
       `${pageObjId} 0 obj\n` +
         `<< /Type /Page /Parent 2 0 R ` +
-        `/MediaBox [0 0 ${layout.pageW.toFixed(2)} ${layout.pageH.toFixed(2)}] ` +
+        `/MediaBox ${box} /CropBox ${box} ` +
         `/Resources << /ProcSet [/PDF /ImageC] /XObject << /Im0 ${imgObjId} 0 R >> >> ` +
         `/Contents ${contentObjId} 0 R >>\n` +
         `endobj\n`
@@ -335,8 +337,12 @@ export function buildPdfFromJpegs(pages: EncodedPageImage[], pageSize: PDFPageSi
     pushBytes(img.jpegBytes);
     pushText("\nendstream\nendobj\n");
 
-    // Content Stream
+    // Content Stream (white paper background + scaled image)
     const contentText =
+      `q\n` +
+      `1 1 1 rg\n` +
+      `0 0 ${layout.pageW.toFixed(2)} ${layout.pageH.toFixed(2)} re f\n` +
+      `Q\n` +
       `q\n` +
       `${layout.drawW.toFixed(2)} 0 0 ${layout.drawH.toFixed(2)} ` +
       `${layout.offsetX.toFixed(2)} ${layout.offsetY.toFixed(2)} cm\n` +
